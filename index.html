@@ -141,10 +141,42 @@ const NICHT_VERKNUEPFBAR = ["lieferschein"];
 
 const EINHEITEN = ["Stück", "m", "m²", "kg", "Satz", "Set", "Paar", "Liter", "Pauschal"];
 
+/* Anmeldung wie im Mostvanted Hub (Initialen + PIN). Ohne Anmeldung gibt
+   die Datenbank nichts heraus und die Lexware-Funktion antwortet nicht
+   (Sicherheitscheck 24.11.2026). Die Sitzung bleibt auf dem Gerät. */
+const LOGIN_DOMAIN = "login.mostvanted.intern";
+const PIN_FUNKTION = "bright-api";
+
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   db: { schema: "lieferscheine" },
-  auth: { persistSession: false, autoRefreshToken: false }
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: "mv-lieferschein-anmeldung" }
 });
+
+/** PIN: nur Ziffern, 6-8 Stellen -> Prüffunktion mit Fehlversuch-Sperre; sonst Passwort */
+async function anmelden(initialenRoh, geheimnisRoh) {
+  const initialen = String(initialenRoh || "").trim().toLowerCase();
+  const geheimnis = String(geheimnisRoh || "");
+  const ohneLeer = geheimnis.split(" ").join("");
+  if (/^[0-9]{6,8}$/.test(ohneLeer)) {
+    let r;
+    try {
+      r = await fetch(SUPABASE_URL + "/functions/v1/" + PIN_FUNKTION, {
+        method: "POST",
+        headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ initialen, pin: ohneLeer })
+      });
+    } catch (e) { throw new Error("Anmeldung fehlgeschlagen. Bitte Verbindung prüfen."); }
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 429) throw new Error("Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.");
+    if (r.status === 401) throw new Error(d.verbleibend != null && d.verbleibend <= 2 ? "Initialen oder PIN falsch. Noch " + d.verbleibend + " Versuch" + (d.verbleibend === 1 ? "" : "e") + "." : "Initialen oder PIN falsch.");
+    if (!r.ok || !d.access_token) throw new Error(d.fehler || "Anmeldung fehlgeschlagen.");
+    const { error } = await db.auth.setSession({ access_token: d.access_token, refresh_token: d.refresh_token });
+    if (error) throw new Error("Anmeldung fehlgeschlagen.");
+    return;
+  }
+  const { error } = await db.auth.signInWithPassword({ email: initialen + "@" + LOGIN_DOMAIN, password: geheimnis });
+  if (error) throw new Error(error.status === 429 ? "Zu viele Versuche. Bitte später erneut." : "Initialen oder Passwort falsch.");
+}
 
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
 
@@ -350,6 +382,40 @@ function Hinweisbox({ art = "warn", children }) {
  * Der Name wird protokolliert - anonyme Lieferscheine wären genau das,
  * was die Maske verhindern soll.
  */
+function Anmeldung() {
+  const [initialen, setInitialen] = useState("");
+  const [geheimnis, setGeheimnis] = useState("");
+  const [fehler, setFehler] = useState("");
+  const [sendet, setSendet] = useState(false);
+  async function absenden(e) {
+    e.preventDefault();
+    if (!initialen.trim() || !geheimnis) { setFehler("Bitte Initialen und PIN eingeben."); return; }
+    setFehler(""); setSendet(true);
+    try { await anmelden(initialen, geheimnis); }
+    catch (err) { setFehler(err.message); setGeheimnis(""); }
+    finally { setSendet(false); }
+  }
+  const feld = "w-full bg-panel border border-line2 rounded-xl px-4 py-3 text-lg outline-none focus:border-accent";
+  return (
+    <div className="min-h-screen flex items-center justify-center p-6">
+      <form onSubmit={absenden} className="w-full max-w-sm">
+        <div className="text-4xl mb-3 text-center">📄</div>
+        <h1 className="text-2xl font-bold text-center">Lieferschein</h1>
+        <p className="text-muted mt-2 mb-6 text-center">Anmelden mit Initialen und PIN – wie im Mostvanted Hub.</p>
+        <label className="block text-sm text-muted mb-1">Initialen</label>
+        <input className={feld + " mb-4 uppercase"} value={initialen} autoCapitalize="characters" autoComplete="username"
+               onChange={e => setInitialen(e.target.value)} />
+        <label className="block text-sm text-muted mb-1">PIN / Passwort</label>
+        <input className={feld + " mb-4"} type="password" inputMode="numeric" autoComplete="current-password" value={geheimnis}
+               onChange={e => setGeheimnis(e.target.value)} />
+        {fehler ? <p className="text-red-300 mb-4">{fehler}</p> : null}
+        <Knopf type="submit" className="w-full" disabled={sendet}>{sendet ? "Anmelden …" : "Anmelden"}</Knopf>
+        <p className="text-muted text-xs mt-4 text-center">PIN vergessen? Bei Simon eine neue holen.</p>
+      </form>
+    </div>
+  );
+}
+
 function NamensAuswahl({ mitarbeiter, letzterName, onWahl }) {
   const letzter = mitarbeiter.find(m => m.name === letzterName);
 
@@ -1062,6 +1128,13 @@ function Protokoll({ onDrucken, mitarbeiter }) {
 function Anwendung() {
   const [mitarbeiter, setMitarbeiter] = useState(null);
   const [startFehler, setStartFehler] = useState("");
+  // Anmeldung: undefined = wird geprüft, null = nicht angemeldet
+  const [sitzung, setSitzung] = useState(undefined);
+  useEffect(() => {
+    db.auth.getSession().then(({ data }) => setSitzung(data.session || null));
+    const { data } = db.auth.onAuthStateChange((_e, neu) => setSitzung(neu || null));
+    return () => data.subscription.unsubscribe();
+  }, []);
   const [ich, setIch] = useState(null);
   const [ansicht, setAnsicht] = useState("neu");
 
@@ -1095,12 +1168,13 @@ function Anwendung() {
   const [ergebnis, setErgebnis] = useState(null);
 
   useEffect(() => {
+    if (!sitzung) return;
     db.from("mitarbeiter").select("id, name, bereich").order("name")
       .then(({ data, error }) => {
         if (error) setStartFehler(error.message);
         else setMitarbeiter(data || []);
       });
-  }, []);
+  }, [!!sitzung]);
 
   const artikelLaden = useCallback(() => {
     if (artikelGeholt.current) return;
@@ -1287,6 +1361,9 @@ function Anwendung() {
 
   /* ---------- Anzeige ---------- */
 
+  if (sitzung === undefined) return <div className="min-h-screen flex items-center justify-center"><Lade /></div>;
+  if (!sitzung) return <Anmeldung />;
+
   if (startFehler) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
@@ -1334,6 +1411,10 @@ function Anwendung() {
                   className="ml-auto text-sm text-muted hover:text-text px-3 py-1.5 rounded-lg
                              border border-line hover:border-accent transition">
             {ich.name}
+          </button>
+          <button onClick={() => { db.auth.signOut(); setIch(null); setMitarbeiter(null); }}
+                  className="text-sm text-muted hover:text-text px-3 py-1.5 rounded-lg border border-line hover:border-accent transition">
+            Abmelden
           </button>
         </div>
       </header>

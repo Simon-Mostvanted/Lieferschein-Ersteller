@@ -13,10 +13,33 @@
 //
 // Secret setzen (Dashboard -> Edge Functions -> Secrets):
 //   LEXWARE_API_KEY = <der Schlüssel aus app.lexware.de/addons/public-api>
+//
+// Zugang (Sicherheitscheck 24.11.2026): nur angemeldete Personen (Hub-Login)
+// mit Recht "Lager nutzen" oder "Werkstatt verwalten". Ohne Anmeldung kam
+// vorher jeder mit dem öffentlichen Schlüssel an Kontakte und Belege.
 // =====================================================================
 
 const LEXWARE = "https://api.lexware.io/v1";
 const KEY = Deno.env.get("LEXWARE_API_KEY");
+const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
+
+/** Angemeldet und berechtigt? Prüft das Token des Aufrufers bei Supabase. */
+async function darf(anfrage: Request): Promise<boolean> {
+  const token = (anfrage.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const apikey = anfrage.headers.get("apikey") ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  if (!token || token === apikey || !SB_URL) return false;
+  const nutzer = await fetch(SB_URL + "/auth/v1/user", { headers: { apikey, Authorization: "Bearer " + token } });
+  if (!nutzer.ok) return false;
+  const recht = async (modul: string, stufe: string) => {
+    const r = await fetch(SB_URL + "/rest/v1/rpc/hat_zugriff", {
+      method: "POST",
+      headers: { apikey, Authorization: "Bearer " + token, "Content-Type": "application/json", "Content-Profile": "personal" },
+      body: JSON.stringify({ p_modul: modul, p_mindest_level: stufe }),
+    });
+    return r.ok && (await r.json()) === true;
+  };
+  return (await recht("lager", "nutzen")) || (await recht("werkstatt", "verwalten"));
+}
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -580,6 +603,7 @@ Deno.serve(async (anfrage) => {
 
   if (anfrage.method !== "POST") return antworte({ fehler: "Nur POST." }, 405);
   if (!KEY) return antworte({ fehler: "Auf dem Server fehlt das Secret LEXWARE_API_KEY." }, 500);
+  if (!(await darf(anfrage))) return antworte({ fehler: "Bitte anmelden. Für Lexware braucht es das Recht „Lager nutzen“." }, 401);
 
   try {
     const daten = await anfrage.json();
