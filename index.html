@@ -382,6 +382,25 @@ function Hinweisbox({ art = "warn", children }) {
  * Der Name wird protokolliert - anonyme Lieferscheine wären genau das,
  * was die Maske verhindern soll.
  */
+/**
+ * Wer ist angemeldet? Die Namensliste (werkstatt.mitarbeiter) führt Namen wie
+ * "Dirk K." oder "Lena" - passend zu Vor- und Nachname aus dem Hub-Profil.
+ * Eindeutig -> dieser Name; sonst null (dann wie bisher selbst wählen).
+ */
+function namePassend(liste, profil) {
+  if (!profil) return null;
+  const vor = String(profil.vorname || "").toLowerCase();
+  const nach = String(profil.nachname || "").toLowerCase();
+  const treffer = liste.filter(m => {
+    const teile = String(m.name || "").toLowerCase().replace(".", "").split(" ").filter(Boolean);
+    if (!teile.length || !vor.startsWith(teile[0])) return false;
+    return teile.length === 1 || nach.startsWith(teile[1]);
+  });
+  const mitNachname = treffer.filter(m => String(m.name).includes(" "));
+  const auswahl = mitNachname.length ? mitNachname : treffer;
+  return auswahl.length === 1 ? auswahl[0] : null;
+}
+
 function Anmeldung() {
   const [initialen, setInitialen] = useState("");
   const [geheimnis, setGeheimnis] = useState("");
@@ -1167,13 +1186,19 @@ function Anwendung() {
   const [sendeFehler, setSendeFehler] = useState("");
   const [ergebnis, setErgebnis] = useState(null);
 
+  // Name automatisch aus der Anmeldung (Simon 24.11.: keine Namensauswahl mehr nötig)
+  const [automatisch, setAutomatisch] = useState(false);
   useEffect(() => {
     if (!sitzung) return;
-    db.from("mitarbeiter").select("id, name, bereich").order("name")
-      .then(({ data, error }) => {
-        if (error) setStartFehler(error.message);
-        else setMitarbeiter(data || []);
-      });
+    Promise.all([
+      db.from("mitarbeiter").select("id, name, bereich").order("name"),
+      db.schema("personal").rpc("mein_profil")
+    ]).then(([liste, profil]) => {
+      if (liste.error) { setStartFehler(liste.error.message); return; }
+      setMitarbeiter(liste.data || []);
+      const passend = namePassend(liste.data || [], profil.data);
+      if (passend) { setIch(passend); setAutomatisch(true); }
+    });
   }, [!!sitzung]);
 
   const artikelLaden = useCallback(() => {
@@ -1407,12 +1432,16 @@ function Anwendung() {
             ))}
           </nav>
 
+          {automatisch ? (
+            <span className="ml-auto text-sm text-muted px-3 py-1.5">{ich.name}</span>
+          ) : (
           <button onClick={() => setIch(null)}
                   className="ml-auto text-sm text-muted hover:text-text px-3 py-1.5 rounded-lg
                              border border-line hover:border-accent transition">
             {ich.name}
           </button>
-          <button onClick={() => { db.auth.signOut(); setIch(null); setMitarbeiter(null); }}
+          )}
+          <button onClick={() => { db.auth.signOut(); setIch(null); setMitarbeiter(null); setAutomatisch(false); }}
                   className="text-sm text-muted hover:text-text px-3 py-1.5 rounded-lg border border-line hover:border-accent transition">
             Abmelden
           </button>
