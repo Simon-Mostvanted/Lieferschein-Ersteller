@@ -70,7 +70,13 @@ comment on function lieferscheine.darf_lieferscheine() is
   'Nur für die Lieferschein-Maske, die keinen zweiten Faktor kennt. '
   'Entfällt, sobald die Maske im Hub läuft. Siehe Lieferschein-Update-02.sql.';
 
+-- `anon` ausdrücklich entziehen: Das Setup-Skript hat für dieses Schema
+-- einmal `alter default privileges ... grant all on functions to anon`
+-- gesetzt. Neue Funktionen sind dadurch sofort für Unangemeldete
+-- aufrufbar - ein `revoke from public` allein genügt hier NICHT, weil
+-- anon das Recht einzeln bekommen hat.
 revoke all on function lieferscheine.darf_lieferscheine() from public;
+revoke all on function lieferscheine.darf_lieferscheine() from anon;
 grant execute on function lieferscheine.darf_lieferscheine() to authenticated;
 
 
