@@ -23,22 +23,36 @@ const LEXWARE = "https://api.lexware.io/v1";
 const KEY = Deno.env.get("LEXWARE_API_KEY");
 const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
 
-/** Angemeldet und berechtigt? Prüft das Token des Aufrufers bei Supabase. */
+/**
+ * Angemeldet und berechtigt? Prüft das Token des Aufrufers bei Supabase.
+ *
+ * Gefragt wird `lieferscheine.darf_lieferscheine()` statt
+ * `personal.hat_zugriff('lager','nutzen')`. Beide prüfen dieselbe Rolle;
+ * die Hub-Funktion verlangt bei GF und Admin zusätzlich einen
+ * bestätigten zweiten Faktor (aal2). Den kennt diese Maske nicht - sie
+ * meldet mit Initialen + PIN an, und das ist immer aal1. Deshalb hier
+ * die eigene Prüfung ohne MFA-Bedingung (Simon, 04.12.2026); siehe
+ * Lieferschein-Update-02.sql. Wandert die Maske in den Hub, fällt das
+ * wieder weg.
+ *
+ * Ein ungültiges oder abgelaufenes Token lehnt PostgREST selbst ab -
+ * der Aufruf kommt dann nicht mit `true` zurück.
+ */
 async function darf(anfrage: Request): Promise<boolean> {
   const token = (anfrage.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const apikey = anfrage.headers.get("apikey") ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   if (!token || token === apikey || !SB_URL) return false;
-  const nutzer = await fetch(SB_URL + "/auth/v1/user", { headers: { apikey, Authorization: "Bearer " + token } });
-  if (!nutzer.ok) return false;
-  const recht = async (modul: string, stufe: string) => {
-    const r = await fetch(SB_URL + "/rest/v1/rpc/hat_zugriff", {
-      method: "POST",
-      headers: { apikey, Authorization: "Bearer " + token, "Content-Type": "application/json", "Content-Profile": "personal" },
-      body: JSON.stringify({ p_modul: modul, p_mindest_level: stufe }),
-    });
-    return r.ok && (await r.json()) === true;
-  };
-  return (await recht("lager", "nutzen")) || (await recht("werkstatt", "verwalten"));
+  const r = await fetch(SB_URL + "/rest/v1/rpc/darf_lieferscheine", {
+    method: "POST",
+    headers: {
+      apikey,
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      "Content-Profile": "lieferscheine",
+    },
+    body: "{}",
+  });
+  return r.ok && (await r.json()) === true;
 }
 
 const CORS = {

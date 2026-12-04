@@ -19,6 +19,7 @@ Funktion bei Supabase. Sie hält den Lexware-Schlüssel. Ohne sie läuft nichts.
 | `edge-function/lieferschein/index.ts` | Das Zwischenstück zu Lexware (läuft bei Supabase) |
 | `Lieferschein-Supabase-Setup.sql` | Datenbank einrichten (einmalig) |
 | `Lieferschein-Update-01.sql` | Lieferschein als Bezugsart zulassen |
+| `Lieferschein-Update-02.sql` | Zugang ohne zweiten Faktor |
 | `Start-Lieferschein.cmd` | Am PC öffnen |
 | `build/serve.ps1` | Der kleine Webserver dahinter |
 
@@ -79,8 +80,9 @@ git push
 
 ## Bedienung
 
-Beim Öffnen den eigenen Namen wählen. Er wird zu jedem Lieferschein
-protokolliert; ohne Namen geht es nicht weiter.
+Beim Öffnen anmelden — Initialen und PIN wie im Mostvanted Hub. Der Name für
+das Protokoll ergibt sich aus der Anmeldung; nur wenn er sich nicht eindeutig
+zuordnen lässt, kommt die Namensauswahl wie früher.
 
 1. **Vorbeleg** (optional) — Angebot, Auftragsbestätigung, Rechnung oder ein
    früherer Lieferschein. Empfänger und Positionen werden übernommen, der neue
@@ -144,32 +146,31 @@ sie mit.
 Supabase-Secret, die Funktion gibt ihn nie heraus, und im Quelltext der
 HTML-Datei steht er nirgends. Daran ändert auch die Veröffentlichung nichts.
 
-**Die Anwendung selbst ist offen.** Sie liegt wie die übrigen Apps öffentlich
-auf GitHub Pages, damit die Kollegen sie am Handy öffnen können. Es gibt keinen
-Login. Wer die Adresse kennt, kann darüber
+**Die Anwendung verlangt eine Anmeldung.** Die Seite liegt zwar öffentlich auf
+GitHub Pages, damit die Kollegen sie am Handy öffnen können — ohne Anmeldung
+gibt die Datenbank aber nichts heraus, und die Lexware-Funktion antwortet
+nicht. Vor dem Sicherheitscheck vom 24.11.2026 war das anders: Wer die Adresse
+kannte, kam an Kontakte, Belege und das Protokoll.
 
-- eure Kontakte und den Artikelstamm lesen,
-- die letzten Angebote, Auftragsbestätigungen und Rechnungen auflisten,
-- **Lieferscheine in eurem Lexware anlegen**.
+Wer hineinkommt, braucht ein Konto mit dem Recht **Lager: nutzen**. Das haben
+die Rollen Produktion, Vertrieb/Beratung, Lager/Einkauf, Büro/Assistenz, GF und
+Admin — nicht aber `Testzugang` und `Werkstattbildschirm`.
 
-Nicht möglich ist: löschen, ändern, Rechnungen im Volltext lesen, den
-Lexware-Schlüssel abgreifen. Die Funktion lässt nur eine feste Liste von
-Aktionen zu und reicht keinen beliebigen Lexware-Pfad durch.
+**Ohne zweiten Faktor** (Simon, 04.12.2026): Das Rechtemodell des Hubs verlangt
+bei GF und Admin eigentlich eine Anmeldung mit zweitem Faktor; die Maske kennt
+nur Initialen + PIN. Statt den zweiten Faktor hier nachzubauen, prüft die Maske
+über `lieferscheine.darf_lieferscheine()` — dieselbe Rollenprüfung, nur ohne
+die MFA-Bedingung. Begründung: An dieser Stelle liegen keine sensiblen Daten,
+und wandert die Maske in den Hub, gilt dort ohnehin dessen Anmeldung. Am
+Rechtemodell des Hubs ändert das nichts; `personal.hat_zugriff` bleibt
+unangetastet. Details in `Lieferschein-Update-02.sql`.
 
-**Das ist eine bewusste Entscheidung** (Simon, 2026-09-08): Die App wird im
-Firmenumfeld genutzt, der Zugriff auf Kontaktdaten wird vorerst in Kauf
-genommen, und die Erreichbarkeit am Handy hat Vorrang. Der Schutz besteht
-derzeit allein darin, dass die Adresse nicht bekannt ist.
-
-Wenn das nicht mehr reicht, gibt es zwei Stufen:
-
-1. **Kennwort beim Absenden** — nur die Aktion „anlegen" wird geschützt, das
-   Kennwort steht nicht im Quelltext, sondern wird einmal je Gerät eingegeben.
-   Kleiner Eingriff, hält Gelegenheitsfunde ab.
-2. **Echter Login** (Supabase Auth) und *Verify JWT* an der Funktion. Dann
-   nützt die Adresse ohne Anmeldung gar nichts. Der saubere Weg.
+Nicht möglich ist auch für Angemeldete: löschen, ändern, Rechnungen im Volltext
+lesen, den Lexware-Schlüssel abgreifen. Die Funktion lässt nur eine feste Liste
+von Aktionen zu und reicht keinen beliebigen Lexware-Pfad durch.
 
 ## Noch offen
 
-Login statt Namensauswahl · Lieferscheine stornieren oder nachdrucken direkt
-aus Lexware · weitere Belegarten · fester Werkstattdrucker ohne Dialog
+Zweiter Faktor für GF und Admin (oder Umzug in den Hub) · Lieferscheine
+stornieren oder nachdrucken direkt aus Lexware · weitere Belegarten · fester
+Werkstattdrucker ohne Dialog
